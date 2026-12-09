@@ -163,6 +163,48 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(4, self.scanner_calls)
         self.assertEqual("complete", self.summary()["scanStatus"])
 
+    def test_overdue_mirror_retries_upstream_and_scans_with_the_validated_cache(self):
+        downloads = []
+        scans = []
+
+        def run(command, capture=False):
+            cache = command[command.index("--cache-dir") + 1]
+            if command[1] == "image":
+                downloads.append((cache, command))
+            if command[1] == "sbom":
+                self.assertIn("--skip-db-update", command)
+                self.assertTrue(Path(cache).is_dir())
+                scans.append(cache)
+            metadata = self.fake_run(command, capture)
+            if command[1] == "version" and len(downloads) == 1:
+                overdue = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)
+                metadata["VulnerabilityDB"]["NextUpdate"] = overdue.isoformat()
+            return metadata
+
+        self.assertEqual(0, self.scan(run=run))
+        self.assertEqual(2, len(downloads))
+        default_cache, default_command = downloads[0]
+        upstream_cache, upstream_command = downloads[1]
+        self.assertNotIn("--db-repository", default_command)
+        self.assertEqual(["--db-repository", security.UPSTREAM_TRIVY_DB], upstream_command[-2:])
+        self.assertNotEqual(default_cache, upstream_cache)
+        self.assertEqual([upstream_cache, upstream_cache], scans)
+        self.assertFalse(Path(upstream_cache).exists())
+
+    def test_both_db_sources_overdue_leaves_scan_incomplete(self):
+        def run(command, capture=False):
+            metadata = self.fake_run(command, capture)
+            if command[1] == "version":
+                overdue = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)
+                metadata["VulnerabilityDB"]["NextUpdate"] = overdue.isoformat()
+            return metadata
+
+        self.assertEqual(2, self.scan(run=run))
+        self.assertEqual(0, self.scanner_calls)
+        self.assertEqual("incomplete", self.summary()["scanStatus"])
+        self.assertIn(security.UPSTREAM_TRIVY_DB, self.summary()["error"])
+        self.assertIn("overdue", self.summary()["error"])
+
     def test_vulnerable_fixture_blocks_but_completed_scan_is_distinct_from_error(self):
         self.vulnerable = True
         self.assertEqual(1, self.scan())
