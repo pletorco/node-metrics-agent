@@ -68,19 +68,17 @@ def collect_release(api, repository, output):
     expected = scanner.maven_coordinates(bom)
     trivy = os.environ.get("TRIVY_BIN", "trivy")
     cache = os.environ.get("TRIVY_CACHE_DIR", ".trivycache")
-    scanner.run([trivy, "image", "--download-db-only", "--cache-dir", cache])
-    metadata = scanner.run([trivy, "version", "--format", "json", "--cache-dir", cache], capture=True)
-    db = scanner.validate_db(metadata, dt.datetime.now(dt.timezone.utc), 48)
     report_path = output / "release-trivy.json"
-    scanner.run([trivy, "sbom", "--cache-dir", cache, "--skip-db-update", "--scanners", "vuln",
-                 "--list-all-pkgs", "--exit-code", "0", "--format", "json", "--output",
-                 str(report_path), str(bom_path)])
+    with scanner.fresh_trivy_db(trivy, cache, 48) as (scan_cache, scanner_version, db):
+        scanner.run([trivy, "sbom", "--cache-dir", scan_cache, "--skip-db-update", "--scanners", "vuln",
+                     "--list-all-pkgs", "--exit-code", "0", "--format", "json", "--output",
+                     str(report_path), str(bom_path)])
     findings = scanner.validate_trivy(scanner.load_json(report_path), expected)
     return {"scanStatus": "complete", "identity": {"ref": tag, "commit": commit,
             "releaseUrl": release.get("html_url"), "publishedAt": release.get("published_at"),
             "sbomDigest": digest, "assetId": asset.get("id")},
             "scan": {"scanStatus": "complete", "finishedAt": now(), "commit": commit,
-                     "trivyVersion": metadata["Version"], "db": db, "coordinates": len(expected),
+                     "trivyVersion": scanner_version, "db": db, "coordinates": len(expected),
                      "scopes": ["publishedRuntime"],
                      "findings": [dict(finding, scope="publishedRuntime") for finding in findings]}}
 
