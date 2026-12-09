@@ -9,7 +9,10 @@ Run with Python 3.9+, JDK 21 and Trivy installed:
 `trivyScan` uses the same complete coverage and blocks HIGH/CRITICAL findings;
 `trivyScanAll` blocks every severity. Both execute on every invocation. They update the Trivy
 vulnerability DB, require its advertised next update not to be overdue, and reject a DB older
-than 48 hours. They also fetch published Gradle vendor advisories on each run. An unavailable
+than 48 hours. If Trivy's default DB download or freshness check fails, the scanner retries once
+against Aquasecurity's GHCR registry in a temporary cache and applies the same freshness checks.
+The published release scan uses the same fallback. They also fetch published Gradle vendor
+advisories on each source scan. An unavailable
 scanner, unavailable source, missing package, unsupported advisory range or malformed report
 makes the scan incomplete and fails the task.
 
