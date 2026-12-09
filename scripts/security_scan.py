@@ -2,6 +2,7 @@
 """Scan resolved Maven dependencies and Gradle vendor advisories. Standard library only."""
 
 import argparse
+from contextlib import contextmanager
 import datetime as dt
 import json
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 
@@ -16,6 +18,7 @@ SCOPES = {"runtimeClasspath", "testRuntimeClasspath", "checkstyle", "jacocoAgent
           "jacocoAnt", "formatter", "buildscript"}
 SEVERITIES = {"UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"}
 GRADLE_ADVISORIES = "https://api.github.com/repos/gradle/gradle/security-advisories"
+UPSTREAM_TRIVY_DB = "ghcr.io/aquasecurity/trivy-db:2"
 
 
 class ScanError(Exception):
@@ -235,6 +238,32 @@ def run(command, capture=False):
             raise ScanError("Trivy returned invalid metadata") from exc
 
 
+@contextmanager
+def fresh_trivy_db(trivy, cache, max_age_hours):
+    """Yield the cache, scanner version and metadata of the validated DB to use."""
+    def refresh(cache_dir, repository_args):
+        run([trivy, "image", "--download-db-only", "--cache-dir", cache_dir, *repository_args])
+        metadata = run([trivy, "version", "--format", "json", "--cache-dir", cache_dir], capture=True)
+        db = validate_db(metadata, dt.datetime.now(dt.timezone.utc), max_age_hours)
+        return cache_dir, metadata["Version"], db
+
+    try:
+        selected = refresh(cache, [])
+    except ScanError as first_error:
+        # Trivy can successfully download an overdue DB from its first mirror without
+        # trying another registry. A separate cache forces a new download from upstream.
+        print(f"Trivy DB check failed ({first_error}). Retrying from {UPSTREAM_TRIVY_DB}.", file=sys.stderr)
+        with tempfile.TemporaryDirectory(prefix="trivy-upstream-db-") as upstream_cache:
+            try:
+                selected = refresh(upstream_cache, ["--db-repository", UPSTREAM_TRIVY_DB])
+            except ScanError as upstream_error:
+                raise ScanError(f"Trivy DB unavailable: default: {first_error}; "
+                                f"{UPSTREAM_TRIVY_DB}: {upstream_error}") from upstream_error
+            yield selected
+    else:
+        yield selected
+
+
 def scan(args):
     output = Path(args.output_dir)
     output.mkdir(parents=True, exist_ok=True)
@@ -256,18 +285,16 @@ def scan(args):
         write_json(tooling_path, bom)
         trivy = os.environ.get("TRIVY_BIN", "trivy")
         cache = os.environ.get("TRIVY_CACHE_DIR", ".trivycache")
-        run([trivy, "image", "--download-db-only", "--cache-dir", cache])
-        metadata = run([trivy, "version", "--format", "json", "--cache-dir", cache], capture=True)
-        summary["db"] = validate_db(metadata, dt.datetime.now(dt.timezone.utc), args.max_db_age_hours)
-        summary["trivyVersion"] = metadata["Version"]
         findings = []
-        for scope, path, expected in (("runtime", Path(args.runtime_bom), runtime_coordinates),
-                                       ("tooling", tooling_path, maven_coordinates(bom))):
-            report_path = output / f"{scope}-trivy.json"
-            run([trivy, "sbom", "--cache-dir", cache, "--skip-db-update", "--scanners", "vuln",
-                 "--list-all-pkgs", "--exit-code", "0", "--format", "json", "--output",
-                 str(report_path), str(path)])
-            findings.extend(dict(v, scope=scope) for v in validate_trivy(load_json(report_path), expected))
+        with fresh_trivy_db(trivy, cache, args.max_db_age_hours) as (scan_cache, scanner_version, db):
+            summary.update(db=db, trivyVersion=scanner_version)
+            for scope, path, expected in (("runtime", Path(args.runtime_bom), runtime_coordinates),
+                                          ("tooling", tooling_path, maven_coordinates(bom))):
+                report_path = output / f"{scope}-trivy.json"
+                run([trivy, "sbom", "--cache-dir", scan_cache, "--skip-db-update", "--scanners", "vuln",
+                     "--list-all-pkgs", "--exit-code", "0", "--format", "json", "--output",
+                     str(report_path), str(path)])
+                findings.extend(dict(v, scope=scope) for v in validate_trivy(load_json(report_path), expected))
         advisories = fetch_gradle_advisories()
         write_json(output / "gradle-advisories.json", advisories)
         findings.extend(dict(v, scope="gradle") for v in gradle_findings(advisories, inventory["gradleVersion"]))

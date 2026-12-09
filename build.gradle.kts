@@ -49,7 +49,7 @@ description = "JVM agent for exposing host and container node metrics through JM
 // -----------------------------------------------------------------------------
 // Dependency versions
 // -----------------------------------------------------------------------------
-val junitJupiterVersion = "5.10.2"
+val junitJupiterVersion = "5.14.5"
 val mockitoVersion = "5.25.0"
 val googleJavaFormatVersion = "2.0.0"
 
