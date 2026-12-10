@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-11
+
+### Fixed
+
+- Preserve host-owned filesystem MBeans when configuration reload removes or re-adds a monitored
+  path. Discard the agent's registration record after its MBean is deregistered. (#97)
+- Collect cgroup CPU usage and throttling only from the process's verified cgroup v1 or v2
+  membership. Report unavailable values and reset rate baselines when membership or statistics
+  are missing. (#98)
+- Track independent sample timestamps for disk and network I/O. After a failed read, calculate
+  rates across the full interval between valid samples to avoid spurious spikes. (#99)
+
+### Security and build
+
+- Update Gradle to 9.9.4, which fixes GHSA-586q-8676-p43g and GHSA-882j-w269-vr32 and includes the
+  prior 9.9.2 security fixes. Update the JDKs used in CI and release builds to the November security
+  updates, and refresh build and test dependencies.
+- Update the shared Trivy scanner to 0.77.0. Retry an invalid or stale vulnerability DB from the
+  official upstream registry before marking a scan incomplete.
+- Preserve Java 11 and later support, existing JMX domains and Prometheus metric names, and the
+  packaged runtime dependency set.
+
 ## [0.11.0] - 2026-11-17
 
 ### Upgrade notes

@@ -1,7 +1,7 @@
 # Policy Status
 
-Date: 2026-11-17
-Target: `node-metrics-agent` `0.11.0`
+Date: 2026-12-11
+Target: `node-metrics-agent` `0.11.1`
 
 ## Module Classification
 
